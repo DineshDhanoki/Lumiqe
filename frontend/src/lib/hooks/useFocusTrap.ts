@@ -11,6 +11,7 @@ const FOCUSABLE_SELECTOR = [
 
 interface UseFocusTrapOptions {
     onClose?: () => void;
+    inertOutside?: boolean;
 }
 
 interface UseFocusTrapReturn {
@@ -20,6 +21,7 @@ interface UseFocusTrapReturn {
 function useFocusTrap(options?: UseFocusTrapOptions): UseFocusTrapReturn {
     const trapRef = useRef<HTMLDivElement | null>(null);
     const previousActiveRef = useRef<HTMLElement | null>(null);
+    const { onClose, inertOutside = false } = options ?? {};
 
     const getFocusableElements = useCallback((): HTMLElement[] => {
         if (!trapRef.current) {
@@ -42,17 +44,70 @@ function useFocusTrap(options?: UseFocusTrapOptions): UseFocusTrapReturn {
             focusable[0].focus();
         }
 
+        const outsideElements: Array<{
+            element: HTMLElement;
+            inert: boolean;
+            inertAttribute: string | null;
+            hadInertAttribute: boolean;
+            ariaHidden: string | null;
+        }> = [];
+
+        if (inertOutside) {
+            let current: HTMLElement = container;
+
+            while (current.parentElement) {
+                const parent = current.parentElement;
+
+                for (const sibling of Array.from(parent.children)) {
+                    if (sibling === current || !(sibling instanceof HTMLElement)) {
+                        continue;
+                    }
+
+                    outsideElements.push({
+                        element: sibling,
+                        inert: sibling.inert,
+                        inertAttribute: sibling.getAttribute('inert'),
+                        hadInertAttribute: sibling.hasAttribute('inert'),
+                        ariaHidden: sibling.getAttribute('aria-hidden'),
+                    });
+                    sibling.inert = true;
+                    sibling.setAttribute('inert', '');
+                    sibling.setAttribute('aria-hidden', 'true');
+                }
+
+                if (parent === document.body) {
+                    break;
+                }
+                current = parent;
+            }
+        }
+
         return () => {
+            for (const outside of outsideElements) {
+                outside.element.inert = outside.inert;
+                if (outside.hadInertAttribute) {
+                    outside.element.setAttribute('inert', outside.inertAttribute ?? '');
+                } else {
+                    outside.element.removeAttribute('inert');
+                }
+                if (outside.ariaHidden === null) {
+                    outside.element.removeAttribute('aria-hidden');
+                } else {
+                    outside.element.setAttribute('aria-hidden', outside.ariaHidden);
+                }
+            }
+
             if (previousActiveRef.current && typeof previousActiveRef.current.focus === 'function') {
                 previousActiveRef.current.focus();
             }
         };
-    }, [getFocusableElements]);
+    }, [getFocusableElements, inertOutside]);
 
     useEffect(() => {
         function handleKeyDown(event: KeyboardEvent): void {
-            if (event.key === 'Escape' && options?.onClose) {
-                options.onClose();
+            if (event.key === 'Escape' && onClose) {
+                event.preventDefault();
+                onClose();
                 return;
             }
 
@@ -70,12 +125,12 @@ function useFocusTrap(options?: UseFocusTrapOptions): UseFocusTrapReturn {
             const lastElement = focusable[focusable.length - 1];
 
             if (event.shiftKey) {
-                if (document.activeElement === firstElement) {
+                if (!trapRef.current?.contains(document.activeElement) || document.activeElement === firstElement) {
                     event.preventDefault();
                     lastElement.focus();
                 }
             } else {
-                if (document.activeElement === lastElement) {
+                if (!trapRef.current?.contains(document.activeElement) || document.activeElement === lastElement) {
                     event.preventDefault();
                     firstElement.focus();
                 }
@@ -87,7 +142,7 @@ function useFocusTrap(options?: UseFocusTrapOptions): UseFocusTrapReturn {
         return () => {
             document.removeEventListener('keydown', handleKeyDown);
         };
-    }, [getFocusableElements, options]);
+    }, [getFocusableElements, onClose]);
 
     return { trapRef };
 }
