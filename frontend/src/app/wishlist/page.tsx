@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
@@ -22,40 +22,60 @@ export default function WishlistPage() {
     const { status } = useSession();
     const [items, setItems] = useState<WishlistItem[]>([]);
     const [loading, setLoading] = useState(true);
-    const [removingId, setRemovingId] = useState<string | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [removingIds, setRemovingIds] = useState<Set<string>>(() => new Set());
+    const [removeErrors, setRemoveErrors] = useState<Record<string, string>>({});
+
+    const fetchWishlist = useCallback(async () => {
+        setLoading(true);
+        setLoadError(null);
+
+        try {
+            const response = await fetch('/api/proxy/wishlist');
+            if (!response.ok) throw new Error('Wishlist request failed');
+
+            const data: unknown = await response.json();
+            if (!Array.isArray(data)) throw new Error('Wishlist response was not a list');
+            setItems(data as WishlistItem[]);
+        } catch {
+            setLoadError('We could not load your wishlist. Your saved items may still be available.');
+        } finally {
+            setLoading(false);
+        }
+    }, []);
 
     useEffect(() => {
         if (status !== 'authenticated') return;
 
-        async function fetchWishlist() {
-            try {
-                const response = await fetch('/api/proxy/wishlist');
-                if (!response.ok) throw new Error('Failed to load wishlist');
-                const data = await response.json();
-                setItems(data);
-            } catch {
-                // Silent fail — empty state will show
-            } finally {
-                setLoading(false);
-            }
-        }
-
-        fetchWishlist();
-    }, [status]);
+        void fetchWishlist();
+    }, [fetchWishlist, status]);
 
     async function handleRemove(itemId: string) {
-        setRemovingId(itemId);
+        setRemovingIds((previous) => new Set(previous).add(itemId));
+        setRemoveErrors((previous) => {
+            const next = { ...previous };
+            delete next[itemId];
+            return next;
+        });
+
         try {
             const response = await fetch(`/api/proxy/wishlist/${itemId}`, {
                 method: 'DELETE',
             });
-            if (response.ok) {
-                setItems((prev) => prev.filter((item) => item.id !== itemId));
-            }
+            if (!response.ok) throw new Error('Wishlist delete failed');
+
+            setItems((previous) => previous.filter((item) => item.id !== itemId));
         } catch {
-            // Silent fail
+            setRemoveErrors((previous) => ({
+                ...previous,
+                [itemId]: 'Could not remove this item. It is still in your wishlist. Try again.',
+            }));
         } finally {
-            setRemovingId(null);
+            setRemovingIds((previous) => {
+                const next = new Set(previous);
+                next.delete(itemId);
+                return next;
+            });
         }
     }
 
@@ -80,6 +100,22 @@ export default function WishlistPage() {
 
                 {loading ? (
                     <SkeletonShoppingGrid />
+                ) : loadError ? (
+                    <div
+                        role="alert"
+                        className="flex flex-col items-center justify-center py-24 text-center space-y-4"
+                    >
+                        <span className="material-symbols-outlined text-6xl text-primary/70" aria-hidden="true">cloud_off</span>
+                        <h2 className="text-xl font-semibold text-on-surface">Wishlist unavailable</h2>
+                        <p className="text-on-surface-variant max-w-md">{loadError}</p>
+                        <button
+                            type="button"
+                            onClick={() => void fetchWishlist()}
+                            className="mt-2 px-6 py-3 bg-primary-container rounded-[10px] text-on-primary font-headline font-bold text-xs uppercase tracking-widest hover:opacity-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                        >
+                            Retry
+                        </button>
+                    </div>
                 ) : items.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-24 text-center space-y-4">
                         <span className="material-symbols-outlined text-7xl text-on-surface-variant/20">shopping_bag</span>
@@ -100,16 +136,17 @@ export default function WishlistPage() {
                             <WishlistCard
                                 key={item.id}
                                 item={item}
-                                isRemoving={removingId === item.id}
+                                isRemoving={removingIds.has(item.id)}
                                 onRemove={() => handleRemove(item.id)}
                                 affiliateUrl={buildAffiliateUrl(item.purchase_link, item.product_id)}
+                                removeError={removeErrors[item.id]}
                             />
                         ))}
                     </div>
                 )}
 
                 {/* Intelligence Insight Section */}
-                {!loading && items.length > 0 && (
+                {!loading && !loadError && items.length > 0 && (
                     <section className="mt-32 p-12 rounded-[24px] flex flex-col md:flex-row items-center gap-16 overflow-hidden relative"
                         style={{ background: 'rgba(32,31,34,1)', border: '0.5px solid rgba(196,151,62,0.15)' }}>
                         <div className="absolute top-0 right-0 w-full h-full pointer-events-none"
@@ -142,9 +179,10 @@ interface WishlistCardProps {
     isRemoving: boolean;
     onRemove: () => void;
     affiliateUrl: string;
+    removeError?: string;
 }
 
-function WishlistCard({ item, isRemoving, onRemove, affiliateUrl }: WishlistCardProps) {
+function WishlistCard({ item, isRemoving, onRemove, affiliateUrl, removeError }: WishlistCardProps) {
     const [imgFailed, setImgFailed] = useState(false);
 
     const proxyUrl = item.image_url && !item.image_url.startsWith('/')
@@ -174,11 +212,14 @@ function WishlistCard({ item, isRemoving, onRemove, affiliateUrl }: WishlistCard
 
                 {/* Favourite/remove button */}
                 <button
+                    type="button"
                     onClick={onRemove}
                     disabled={isRemoving}
                     className="absolute top-5 right-5 w-10 h-10 rounded-full flex items-center justify-center text-primary transition-all duration-300 hover:scale-110 active:scale-95 disabled:opacity-50"
                     style={{ background: 'rgba(19,19,21,0.6)', backdropFilter: 'blur(16px)', border: '0.5px solid rgba(196,151,62,0.15)' }}
-                    aria-label={`Remove ${item.name} from wishlist`}
+                    aria-label={isRemoving ? `Removing ${item.name} from wishlist` : `Remove ${item.name} from wishlist`}
+                    aria-busy={isRemoving}
+                    aria-describedby={removeError ? `remove-error-${item.id}` : undefined}
                 >
                     <span className="material-symbols-outlined text-base" style={{ fontVariationSettings: "'FILL' 1" }}>favorite</span>
                 </button>
@@ -199,6 +240,16 @@ function WishlistCard({ item, isRemoving, onRemove, affiliateUrl }: WishlistCard
                     <span className="font-mono text-primary text-[13px] font-medium tracking-tight ml-2 shrink-0">{item.price}</span>
                 </div>
                 <p className="text-on-surface-variant text-xs italic">{item.brand}</p>
+
+                {removeError && (
+                    <p
+                        id={`remove-error-${item.id}`}
+                        role="alert"
+                        className="pt-2 text-xs leading-relaxed text-red-300"
+                    >
+                        {removeError}
+                    </p>
+                )}
 
                 {/* Hover-reveal actions */}
                 <div className="pt-4 flex gap-3 opacity-0 group-hover:opacity-100 transition-opacity duration-300">

@@ -22,7 +22,7 @@ export default function ModeChooser({ lang, onSelectCamera, onSelectUpload, onSe
             <div className="grid grid-cols-2 gap-4">
                 <button
                     onClick={onSelectCamera}
-                    className="flex flex-col items-center gap-4 p-8 rounded-3xl border-2 border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-primary/50 transition-all group"
+                    className="flex flex-col items-center gap-4 p-8 rounded-3xl border-2 border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-primary/50 transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                     <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
                         <span className="material-symbols-outlined text-4xl text-primary">photo_camera</span>
@@ -38,7 +38,7 @@ export default function ModeChooser({ lang, onSelectCamera, onSelectUpload, onSe
 
                 <button
                     onClick={onSelectUpload}
-                    className="flex flex-col items-center gap-4 p-8 rounded-3xl border-2 border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-outline-variant/50 transition-all group"
+                    className="flex flex-col items-center gap-4 p-8 rounded-3xl border-2 border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-outline-variant/50 transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                     <div className="w-16 h-16 rounded-2xl bg-surface-container/50 flex items-center justify-center group-hover:bg-surface-container transition-colors">
                         <span className="material-symbols-outlined text-4xl text-on-surface-variant">upload</span>
@@ -53,7 +53,7 @@ export default function ModeChooser({ lang, onSelectCamera, onSelectUpload, onSe
             {/* Multi-Photo Option */}
             <button
                 onClick={onSelectMulti}
-                className="w-full flex items-center gap-4 p-4 rounded-2xl border border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-primary/30 transition-all group"
+                className="w-full flex items-center gap-4 p-4 rounded-2xl border border-outline-variant/20 bg-surface-container/30 hover:bg-surface-container/50 hover:border-primary/30 transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
                 <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors flex-shrink-0">
                     <span className="material-symbols-outlined text-3xl text-primary">photo_library</span>

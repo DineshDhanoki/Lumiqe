@@ -38,7 +38,8 @@ export default function UploadDropzone({ lang, error, onFile, onBack }: Props) {
                     isDragging
                         ? 'border-primary bg-primary/10 scale-[1.02]'
                         : 'border-outline-variant/30 bg-surface-container/30 backdrop-blur-md',
-                    'focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30'
+                    'focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30',
+                    'has-[:focus-visible]:ring-primary has-[:focus-visible]:ring-offset-2'
                 )}
                 onDragOver={onDragOver}
                 onDragLeave={onDragLeave}
@@ -75,7 +76,7 @@ export default function UploadDropzone({ lang, error, onFile, onBack }: Props) {
 
             <button
                 onClick={onBack}
-                className="w-full py-3 rounded-2xl border border-outline-variant/20 text-on-surface-variant hover:text-on-surface hover:bg-surface-container/30 transition-all text-sm font-medium"
+                className="w-full py-3 rounded-2xl border border-outline-variant/20 text-on-surface-variant hover:text-on-surface hover:bg-surface-container/30 transition-all text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
                 {t(lang, 'back')}
             </button>
