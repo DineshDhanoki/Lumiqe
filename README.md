@@ -87,6 +87,11 @@ Visit **[lumiqe.in](https://www.lumiqe.in/)** to experience the hosted app.
 
 For the most useful first result, choose a clear, evenly lit image with your face visible. The analysis endpoint accepts JPEG, PNG, and WebP images up to 10 MB. Before uploading any image, please read the hosted app’s [privacy page](https://www.lumiqe.in/privacy). Use your own images, and never share other people’s photos in public issues or pull requests.
 
+The Shopping Agent keeps its latest generated outfit in the current tab for up to **30 minutes** so
+a refresh does not immediately discard the result. That session cache is versioned and scoped to
+the signed-in account, normalized palette, and selected gender. A mismatch, expiry, malformed
+entry, or schema change invalidates it; the cache is not presented as a server-saved outfit.
+
 ## Bring it to your machine
 
 Lumiqe is a full-stack project, but you do not need to run every service to make a meaningful contribution. Frontend, documentation, design, accessibility, and many test improvements can begin without the analysis API.
