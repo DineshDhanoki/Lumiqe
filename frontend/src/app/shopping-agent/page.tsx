@@ -1,11 +1,20 @@
 'use client';
 
-import { Suspense, useState, useEffect } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import { apiFetch } from '@/lib/api';
 import OutfitDisplay, { CuratedOutfit } from '@/components/OutfitDisplay';
 import AppLayout from '@/components/layout/AppLayout';
+import {
+    clearShoppingAgentCache,
+    normalizePalette,
+    readShoppingAgentCache,
+    removeLegacyShoppingCache,
+    ShoppingGender,
+    writeShoppingAgentCache,
+} from '@/lib/shoppingAgentCache';
 
 // Animated loading messages
 const LOADING_STEPS = [
@@ -26,28 +35,70 @@ function extractProductUrls(outfit: CuratedOutfit): string[] {
 
 }
 
+function outfitContextKey(accountId: string, palette: string[], gender: ShoppingGender): string {
+    return JSON.stringify([accountId, palette, gender]);
+}
+
 function ShoppingAgentContent() {
     const searchParams = useSearchParams();
+    const { data: session, status } = useSession();
     const paletteParam = searchParams.get('palette') || '';
-    const paletteHexes = paletteParam.split(',').filter((h) => h.trim().startsWith('#'));
+    const paletteHexes = useMemo(() => normalizePalette(paletteParam), [paletteParam]);
+    const accountId = status === 'authenticated' ? session?.user?.id : undefined;
 
-    const [gender, setGender] = useState<string>('male');
+    const [gender, setGender] = useState<ShoppingGender>('male');
     const [loading, setLoading] = useState(false);
     const [outfit, setOutfit] = useState<CuratedOutfit | null>(null);
+    const [outfitContext, setOutfitContext] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [usedProductUrls, setUsedProductUrls] = useState<string[]>([]);
     const [outfitCount, setOutfitCount] = useState(0);
 
-    // Restore cached outfit from sessionStorage on mount
+    // Restore only a fresh cache entry for this account and normalized palette.
+    // The selected gender is restored with the outfit so the UI cannot contradict it.
     useEffect(() => {
-        try {
-            const cached = sessionStorage.getItem('lumiqe-outfit');
-            if (cached) {
-                const parsed = JSON.parse(cached) as CuratedOutfit;
-                setOutfit(parsed);
-            }
-        } catch { /* ignore */ }
-    }, []);
+        removeLegacyShoppingCache(sessionStorage);
+        setOutfit(null);
+        setOutfitContext(null);
+        setUsedProductUrls([]);
+        setOutfitCount(0);
+        setError(null);
+        setGender('male');
+
+        if (!accountId || paletteHexes.length === 0) return;
+
+        const cached = readShoppingAgentCache(sessionStorage, {
+            accountId,
+            palette: paletteHexes,
+        });
+        if (!cached) return;
+
+        setGender(cached.gender);
+        setOutfit(cached.outfit);
+        setOutfitContext(outfitContextKey(accountId, paletteHexes, cached.gender));
+        setUsedProductUrls(extractProductUrls(cached.outfit));
+    }, [accountId, paletteHexes]);
+
+    const selectGender = (nextGender: ShoppingGender) => {
+        if (nextGender === gender) return;
+
+        setGender(nextGender);
+        setOutfit(null);
+        setOutfitContext(null);
+        setUsedProductUrls([]);
+        setOutfitCount(0);
+        setError(null);
+        if (accountId) clearShoppingAgentCache(sessionStorage, accountId);
+    };
+
+    const editPreferences = () => {
+        setOutfit(null);
+        setOutfitContext(null);
+        setUsedProductUrls([]);
+        setOutfitCount(0);
+        setError(null);
+        if (accountId) clearShoppingAgentCache(sessionStorage, accountId);
+    };
 
     // No palette → send user back
     if (paletteHexes.length === 0) {
@@ -74,6 +125,7 @@ function ShoppingAgentContent() {
         setLoading(true);
         setError(null);
         setOutfit(null);
+        setOutfitContext(null);
         try {
             const params = new URLSearchParams({ gender, palette: paletteHexes.join(',') });
             if (usedProductUrls.length > 0) {
@@ -86,14 +138,19 @@ function ShoppingAgentContent() {
                 const detail = data?.detail?.detail || data?.detail || 'Failed to generate outfit';
                 throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
             }
-            const data = await res.json();
+            const data = await res.json() as CuratedOutfit;
             setOutfit(data);
+            setOutfitContext(accountId ? outfitContextKey(accountId, paletteHexes, gender) : null);
             setOutfitCount((prev) => prev + 1);
 
-            // Persist outfit to sessionStorage so it survives refresh
-            try {
-                sessionStorage.setItem('lumiqe-outfit', JSON.stringify(data));
-            } catch { /* ignore */ }
+            // Cache for 30 minutes in this tab, scoped to account, palette, and gender.
+            if (accountId) {
+                writeShoppingAgentCache(sessionStorage, {
+                    accountId,
+                    palette: paletteHexes,
+                    gender,
+                }, data);
+            }
 
             // Track used product URLs for dedup
             const newUrls = extractProductUrls(data);
@@ -105,6 +162,9 @@ function ShoppingAgentContent() {
             setLoading(false);
         }
     };
+
+    const activeContext = accountId ? outfitContextKey(accountId, paletteHexes, gender) : null;
+    const displayedOutfit = outfitContext === activeContext ? outfit : null;
 
     return (
         <div className="w-full">
@@ -126,7 +186,7 @@ function ShoppingAgentContent() {
             </header>
 
             {/* ── Config Form ─────────────────────────────────── */}
-            {!outfit && !loading && (
+            {!displayedOutfit && !loading && (
                 <motion.div
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -158,7 +218,8 @@ function ShoppingAgentContent() {
                             {(['male', 'female'] as const).map((g) => (
                                 <button
                                     key={g}
-                                    onClick={() => setGender(g)}
+                                    onClick={() => selectGender(g)}
+                                    aria-pressed={gender === g}
                                     className={`flex-1 py-3 rounded-[10px] text-xs font-headline font-bold uppercase tracking-wider transition-all ${gender === g
                                         ? 'bg-primary-container text-on-primary shadow-sm'
                                         : 'bg-surface-container-high ghost-border text-on-surface-variant hover:text-on-surface'
@@ -195,11 +256,18 @@ function ShoppingAgentContent() {
             {loading && <StylistLoader paletteHexes={paletteHexes} />}
 
             {/* ── Result State ────────────────────────────────── */}
-            {outfit && !loading && (
+            {displayedOutfit && !loading && (
                 <div className="w-full flex flex-col gap-8 pb-20">
-                    <OutfitDisplay outfit={outfit} />
+                    <OutfitDisplay outfit={displayedOutfit} />
 
-                    <div className="flex justify-center">
+                    <div className="flex flex-wrap justify-center gap-3">
+                        <button
+                            type="button"
+                            onClick={editPreferences}
+                            className="px-8 py-4 rounded-[10px] border border-primary/20 text-primary font-headline font-bold uppercase tracking-widest text-xs hover:bg-primary/10 active:scale-95 transition-all"
+                        >
+                            Change preferences
+                        </button>
                         <button
                             onClick={generateOutfit}
                             className="px-8 py-4 rounded-[10px] bg-primary-container text-on-primary font-headline font-bold uppercase tracking-widest text-xs flex items-center gap-3 hover:opacity-90 active:scale-95 transition-all"

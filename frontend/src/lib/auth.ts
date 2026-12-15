@@ -165,6 +165,9 @@ export const authOptions: AuthOptions = {
         async session({ session, token }) {
             // backendToken stays in the server-side JWT (httpOnly cookie) only.
             // It is injected by the proxy route — never exposed to client JS.
+            if (token.sub && session.user) {
+                session.user.id = token.sub;
+            }
             session.isPremium = token.isPremium || false;
             session.isAdmin = token.isAdmin || false;
             return session;
