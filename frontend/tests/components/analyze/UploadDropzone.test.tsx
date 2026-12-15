@@ -113,5 +113,6 @@ describe('UploadDropzone', () => {
         const tile = input.closest('div.relative') as HTMLElement;
         expect(tile.className).toMatch(/focus-within:border-primary/);
         expect(tile.className).toMatch(/focus-within:ring/);
+        expect(tile.className).toMatch(/has-\[:focus-visible\]:ring-primary/);
     });
 });
