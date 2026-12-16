@@ -1,14 +1,15 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { motion } from 'framer-motion';
 
 import VibeSelector from '@/components/VibeSelector';
 import SubscriptionModal from '@/components/SubscriptionModal';
 import ProductCard from '@/components/ProductCard';
+import ProductFeedFilters from '@/components/ProductFeedFilters';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import AppLayout from '@/components/layout/AppLayout';
 import {
@@ -16,6 +17,13 @@ import {
     productFeedHttpError,
 } from '@/lib/productFeed';
 import type { Product } from '@/lib/productFeed';
+import {
+    applyProductFeedView,
+    canSortProductsByPrice,
+    matchThresholdFromParam,
+    productSortFromParam,
+} from '@/lib/productFeedView';
+import type { MatchThreshold, ProductSort } from '@/lib/productFeedView';
 
 type FeedState =
     | { status: 'idle' | 'loading' | 'empty' | 'placeholder'; products: Product[]; error: null }
@@ -27,11 +35,15 @@ class ProductFeedDisplayError extends Error {
 
 function FeedContent() {
     const { t } = useTranslation();
+    const pathname = usePathname();
+    const router = useRouter();
     const searchParams = useSearchParams();
     const { data: session } = useSession();
     const season = searchParams.get('season') || 'Deep Autumn';
     const paletteParam = searchParams.get('palette') || '';
     const isPremiumUser = !!session?.isPremium;
+    const productSort = productSortFromParam(searchParams.get('sort'));
+    const minimumMatch = matchThresholdFromParam(searchParams.get('minMatch'));
 
     // Gender state — user picks before seeing products
     const [gender, setGender] = useState<string | null>(null);
@@ -156,6 +168,23 @@ function FeedContent() {
         }
     };
 
+    const updateProductView = (sort: ProductSort, threshold: MatchThreshold) => {
+        const nextParams = new URLSearchParams(searchParams.toString());
+        if (sort === 'recommended') nextParams.delete('sort');
+        else nextParams.set('sort', sort);
+        if (threshold === 0) nextParams.delete('minMatch');
+        else nextParams.set('minMatch', String(threshold));
+
+        const query = nextParams.toString();
+        router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    };
+
+    const visibleProducts = useMemo(
+        () => applyProductFeedView(feed.products, productSort, minimumMatch),
+        [feed.products, productSort, minimumMatch],
+    );
+    const priceSortingAvailable = canSortProductsByPrice(feed.products);
+
     return (
         <>
             {/* Editorial Header */}
@@ -213,9 +242,12 @@ function FeedContent() {
                                 Women&apos;s
                             </button>
                         </div>
-                        <button className="p-2.5 rounded-full bg-surface-container ghost-border hover:border-primary/30 transition">
-                            <span className="material-symbols-outlined text-xl text-on-surface-variant">filter_list</span>
-                        </button>
+                        <ProductFeedFilters
+                            sort={productSort}
+                            minimumMatch={minimumMatch}
+                            priceSortingAvailable={priceSortingAvailable}
+                            onChange={updateProductView}
+                        />
                     </div>
 
                     {/* Vibe Selector Tabs */}
@@ -287,9 +319,23 @@ function FeedContent() {
                         <div className="flex flex-col items-center justify-center h-64 text-center mt-12">
                             <p className="text-on-surface-variant mb-4">{t('curatingCatalog')}</p>
                         </div>
+                    ) : feed.status === 'success' && visibleProducts.length === 0 ? (
+                        <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
+                            <h2 className="mb-2 text-xl font-semibold text-on-surface">No matching products</h2>
+                            <p className="mb-6 max-w-md text-sm text-on-surface-variant">
+                                Try lowering the minimum match or reset the current filters.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => updateProductView('recommended', 0)}
+                                className="rounded-[10px] bg-primary-container px-6 py-3 text-xs font-bold uppercase tracking-widest text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                                Reset filters
+                            </button>
+                        </div>
                     ) : feed.status === 'success' ? (
                         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-6 pb-20">
-                            {feed.products.map((product, idx) => (
+                            {visibleProducts.map((product, idx) => (
                                 <ProductCard
                                     key={product.id || `product-${idx}`}
                                     product={product}
