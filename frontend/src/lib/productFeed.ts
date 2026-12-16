@@ -6,6 +6,8 @@ export interface Product {
     image_url: string;
     match_score: number;
     purchase_link: string;
+    price_cents?: number | null;
+    currency?: string;
     is_locked?: boolean;
     is_placeholder?: boolean;
     color_hex?: string;
@@ -31,7 +33,11 @@ function isProduct(value: unknown): value is Product {
         && typeof value.image_url === 'string'
         && typeof value.match_score === 'number'
         && Number.isFinite(value.match_score)
-        && typeof value.purchase_link === 'string';
+        && typeof value.purchase_link === 'string'
+        && (value.price_cents === undefined
+            || value.price_cents === null
+            || (typeof value.price_cents === 'number' && Number.isFinite(value.price_cents)))
+        && (value.currency === undefined || typeof value.currency === 'string');
 }
 
 function hasWorkingImage(url: string): boolean {
