@@ -1,7 +1,6 @@
 'use client';
 
-import { Suspense } from 'react';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -12,18 +11,18 @@ import SubscriptionModal from '@/components/SubscriptionModal';
 import ProductCard from '@/components/ProductCard';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import AppLayout from '@/components/layout/AppLayout';
+import {
+    parseProductFeedPayload,
+    productFeedHttpError,
+} from '@/lib/productFeed';
+import type { Product } from '@/lib/productFeed';
 
-interface Product {
-    id: string;
-    name: string;
-    brand: string;
-    price: string;
-    image_url: string;
-    match_score: number;
-    purchase_link: string;
-    is_locked?: boolean;
-    is_placeholder?: boolean;
-    color_hex?: string;
+type FeedState =
+    | { status: 'idle' | 'loading' | 'empty' | 'placeholder'; products: Product[]; error: null }
+    | { status: 'success'; products: Product[]; error: null }
+    | { status: 'error'; products: Product[]; error: string };
+
+class ProductFeedDisplayError extends Error {
 }
 
 function FeedContent() {
@@ -38,26 +37,35 @@ function FeedContent() {
     const [gender, setGender] = useState<string | null>(null);
 
     const [vibe, setVibe] = useState('Casual');
-    const [products, setProducts] = useState<Product[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [feed, setFeed] = useState<FeedState>({ status: 'idle', products: [], error: null });
+    const [retryVersion, setRetryVersion] = useState(0);
+    const requestGeneration = useRef(0);
+    const teaserRequestPending = useRef(false);
 
     // PLG State
     const [usedPremiumTeaser, setUsedPremiumTeaser] = useState(false);
-    const [isPlaceholderResponse, setIsPlaceholderResponse] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     useEffect(() => {
+        if (!gender) return;
+
+        const requestGender = gender;
+        const controller = new AbortController();
+        const generation = ++requestGeneration.current;
+        const isCurrentRequest = () => (
+            !controller.signal.aborted && generation === requestGeneration.current
+        );
+
         async function fetchProducts() {
-            setLoading(true);
+            setFeed({ status: 'loading', products: [], error: null });
             try {
                 // Determine if this is a teaser request
-                const isPremiumVibe = vibe !== 'Casual';
-                const isTeaserRequest = isPremiumVibe && !usedPremiumTeaser;
+                const isTeaserRequest = !isPremiumUser && teaserRequestPending.current;
 
                 // Hit the dynamic catalog endpoint with gatekeeper arguments
                 const url = new URL('/api/proxy/products', window.location.origin);
                 url.searchParams.append('season', season);
-                url.searchParams.append('gender', gender || 'male');
+                url.searchParams.append('gender', requestGender);
                 url.searchParams.append('vibe', vibe);
                 url.searchParams.append('is_teaser_request', isPremiumUser ? 'false' : isTeaserRequest.toString());
 
@@ -66,45 +74,72 @@ function FeedContent() {
                     url.searchParams.append('palette', paletteParam);
                 }
 
-                const res = await fetch(url.toString());
-                const data = await res.json();
-
-                // Sort: products with loadable images first, fallback cards last
-                // Only these CDN domains reliably serve images through our proxy
-                const WORKING_DOMAINS = ['myntassets.com'];
-                const hasWorkingImage = (url: string) => {
-                    if (!url) return false;
-                    return WORKING_DOMAINS.some(domain => url.includes(domain));
-                };
-
-                const sorted = [...(data.products || [])].sort((a: Product, b: Product) => {
-                    const aHasImg = hasWorkingImage(a.image_url) ? 0 : 1;
-                    const bHasImg = hasWorkingImage(b.image_url) ? 0 : 1;
-                    if (aHasImg !== bHasImg) return aHasImg - bHasImg;
-                    // Within same group, sort by match score descending
-                    return (b.match_score || 0) - (a.match_score || 0);
+                const response = await fetch(url.toString(), {
+                    signal: controller.signal,
                 });
+                if (!isCurrentRequest()) return;
 
-                setProducts(sorted);
-                setIsPlaceholderResponse(data.is_placeholder === true);
-            } catch (err) {
-                console.error("Failed to fetch products", err);
-            } finally {
-                setLoading(false);
+                if (!response.ok) {
+                    throw new ProductFeedDisplayError(await productFeedHttpError(response));
+                }
+
+                let rawPayload: unknown;
+                try {
+                    rawPayload = await response.json();
+                } catch {
+                    throw new ProductFeedDisplayError(
+                        'The catalogue returned unreadable data. Please try again.',
+                    );
+                }
+                if (!isCurrentRequest()) return;
+
+                const payload = parseProductFeedPayload(rawPayload);
+                if (!payload) {
+                    throw new ProductFeedDisplayError(
+                        'The catalogue returned an unexpected response. Please try again.',
+                    );
+                }
+
+                if (isTeaserRequest) teaserRequestPending.current = false;
+
+                setFeed({
+                    status: payload.isPlaceholder
+                        ? 'placeholder'
+                        : payload.products.length === 0 ? 'empty' : 'success',
+                    products: payload.products,
+                    error: null,
+                });
+            } catch (error: unknown) {
+                if (!isCurrentRequest()) return;
+
+                console.error('Product feed request failed');
+                setFeed({
+                    status: 'error',
+                    products: [],
+                    error: error instanceof ProductFeedDisplayError
+                        ? error.message
+                        : 'We could not load the catalogue. Check your connection and try again.',
+                });
             }
         }
-        fetchProducts();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [season, gender, vibe]); // isPremiumUser/paletteParam/usedPremiumTeaser intentionally excluded
+
+        void fetchProducts();
+
+        return () => {
+            controller.abort();
+        };
+    }, [season, gender, vibe, paletteParam, isPremiumUser, retryVersion]);
 
     const handleVibeSelect = (selectedVibe: string) => {
         if (selectedVibe === 'Casual') {
+            teaserRequestPending.current = false;
             setVibe('Casual');
             return;
         }
 
         // Premium user — all vibes unlocked
         if (isPremiumUser) {
+            teaserRequestPending.current = false;
             setVibe(selectedVibe);
             return;
         }
@@ -112,6 +147,7 @@ function FeedContent() {
         // Free user — Premium Vibe Clicked
         if (!usedPremiumTeaser) {
             // Unlocked first peek
+            teaserRequestPending.current = true;
             setVibe(selectedVibe);
             setUsedPremiumTeaser(true); // Burn the teaser
         } else {
@@ -187,13 +223,33 @@ function FeedContent() {
                         <VibeSelector currentVibe={vibe} onSelectVibe={handleVibeSelect} isPremiumUser={isPremiumUser} />
                     </div>
 
-                    {loading ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-6">
+                    {feed.status === 'loading' ? (
+                        <div
+                            className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-6"
+                            role="status"
+                            aria-label="Loading products"
+                        >
                             {[...Array(8)].map((_, i) => (
                                 <div key={`skeleton-${i}`} className="aspect-[3/4] rounded-2xl bg-surface-container/30 animate-pulse" />
                             ))}
                         </div>
-                    ) : isPlaceholderResponse ? (
+                    ) : feed.status === 'error' ? (
+                        <div
+                            role="alert"
+                            className="flex flex-col items-center justify-center min-h-64 text-center mt-12 px-6"
+                        >
+                            <span className="material-symbols-outlined text-5xl text-primary/70 mb-4" aria-hidden="true">cloud_off</span>
+                            <h2 className="text-xl font-semibold text-on-surface mb-2">Catalogue unavailable</h2>
+                            <p className="text-on-surface-variant max-w-md mb-6">{feed.error}</p>
+                            <button
+                                type="button"
+                                onClick={() => setRetryVersion((version) => version + 1)}
+                                className="px-6 py-3 rounded-[10px] bg-primary-container text-on-primary font-headline font-bold text-xs uppercase tracking-widest hover:opacity-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    ) : feed.status === 'placeholder' ? (
                         /* Premium vibe — no real items scraped yet. Show a premium locked grid */
                         <div className="relative">
                             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -227,13 +283,13 @@ function FeedContent() {
                                 </button>
                             </motion.div>
                         </div>
-                    ) : products.length === 0 ? (
+                    ) : feed.status === 'empty' ? (
                         <div className="flex flex-col items-center justify-center h-64 text-center mt-12">
                             <p className="text-on-surface-variant mb-4">{t('curatingCatalog')}</p>
                         </div>
-                    ) : (
+                    ) : feed.status === 'success' ? (
                         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-6 pb-20">
-                            {products.map((product, idx) => (
+                            {feed.products.map((product, idx) => (
                                 <ProductCard
                                     key={product.id || `product-${idx}`}
                                     product={product}
@@ -242,7 +298,7 @@ function FeedContent() {
                                 />
                             ))}
                         </div>
-                    )}
+                    ) : null}
 
                     <SubscriptionModal
                         isOpen={isModalOpen}
