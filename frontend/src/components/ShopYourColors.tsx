@@ -2,17 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { parseProductFeedPayload, type Product } from '@/lib/productFeed';
 
-interface ShopProduct {
-    id: string;
-    name: string;
-    brand: string;
-    price: string;
-    image_url: string;
-    match_score: number;
-    purchase_link: string;
-    is_locked?: boolean;
-}
+type ShopState = 'loading' | 'success' | 'empty' | 'locked' | 'error';
+class InvalidProductsResponse extends Error {}
 
 interface ShopYourColorsProps {
     season: string;
@@ -20,12 +13,16 @@ interface ShopYourColorsProps {
 }
 
 const ShopYourColors = React.memo(function ShopYourColors({ season, palette }: ShopYourColorsProps) {
-    const [topProducts, setTopProducts] = useState<ShopProduct[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [topProducts, setTopProducts] = useState<Product[]>([]);
+    const [state, setState] = useState<ShopState>('loading');
+    const [errorMessage, setErrorMessage] = useState('');
+    const [retryVersion, setRetryVersion] = useState(0);
 
     useEffect(() => {
+        const controller = new AbortController();
         async function fetchTopProducts() {
-            setLoading(true);
+            setState('loading');
+            setErrorMessage('');
             try {
                 const url = new URL('/api/proxy/products', window.location.origin);
                 url.searchParams.append('season', season);
@@ -33,18 +30,31 @@ const ShopYourColors = React.memo(function ShopYourColors({ season, palette }: S
                 url.searchParams.append('limit', '3');
                 url.searchParams.append('vibe', 'Casual');
                 url.searchParams.append('user_tier', 'free');
-                const res = await fetch(url.toString());
+                const res = await fetch(url.toString(), { signal: controller.signal });
                 if (!res.ok) throw new Error('fetch failed');
-                const data: ShopProduct[] = await res.json();
-                setTopProducts(data.filter(p => !p.is_locked));
-            } catch {
-                setTopProducts([]);
-            } finally {
-                setLoading(false);
+                const raw: unknown = await res.json();
+                const data = parseProductFeedPayload(raw);
+                if (!data || typeof raw !== 'object' || raw === null || !('total' in raw)
+                    || typeof raw.total !== 'number' || !Number.isInteger(raw.total)
+                    || raw.total < data.products.length || (data.products.length === 0 && raw.total !== 0)) {
+                    throw new InvalidProductsResponse('invalid products response');
+                }
+                if (controller.signal.aborted) return;
+                const unlocked = data.products.filter(product => !product.is_locked).slice(0, 3);
+                setTopProducts(unlocked);
+                setState(unlocked.length > 0 ? 'success' : data.products.length > 0 ? 'locked' : 'empty');
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    setErrorMessage(error instanceof InvalidProductsResponse
+                        ? 'The catalog returned invalid product data. Please try again.'
+                        : 'Could not load products. Check your connection and try again.');
+                    setState('error');
+                }
             }
         }
-        fetchTopProducts();
-    }, [season, palette]);
+        void fetchTopProducts();
+        return () => controller.abort();
+    }, [season, palette, retryVersion]);
 
     const feedUrl = `/feed?season=${encodeURIComponent(season)}&palette=${encodeURIComponent(palette.join(','))}`;
 
@@ -56,7 +66,7 @@ const ShopYourColors = React.memo(function ShopYourColors({ season, palette }: S
             </div>
             <p className="text-on-surface-variant mb-6 text-sm">Products that match your {season} palette</p>
 
-            {loading ? (
+            {state === 'loading' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     {[0, 1, 2].map(i => (
                         <div key={i} className="animate-pulse rounded-2xl bg-surface-container/30 border border-outline-variant/20">
@@ -68,7 +78,17 @@ const ShopYourColors = React.memo(function ShopYourColors({ season, palette }: S
                         </div>
                     ))}
                 </div>
-            ) : topProducts.length > 0 ? (
+            ) : state === 'error' ? (
+                <div role="alert" className="text-center py-8">
+                    <p className="text-on-surface-variant text-sm mb-4">{errorMessage}</p>
+                    <button type="button" onClick={() => setRetryVersion(version => version + 1)} className="text-sm font-semibold text-primary underline">Retry</button>
+                </div>
+            ) : state === 'locked' ? (
+                <div className="text-center py-8">
+                    <p className="text-on-surface-variant text-sm mb-4">These matches are currently locked.</p>
+                    <Link href={feedUrl} className="text-sm font-semibold text-primary underline">View all matches</Link>
+                </div>
+            ) : state === 'success' ? (
                 <>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         {topProducts.slice(0, 3).map((product, idx) => {
