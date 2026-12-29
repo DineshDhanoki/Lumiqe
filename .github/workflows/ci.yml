@@ -142,7 +142,12 @@ jobs:
           # fixed release yet. Keep the audit strict for every actionable,
           # remotely reachable dependency finding and track this exception in
           # Lumiqe issue #3 for removal when Torch publishes a fix.
-          pip-audit --strict --desc --ignore PYSEC-2026-139
+          # Pillow 13.0.0: CVE-2026-137940 requires ImageMath integer division
+          # or modulo on a crafted mode-I image. Lumiqe does not call ImageMath,
+          # and Pillow 13.1.0 is not yet published on PyPI (2026-12-29).
+          # Temporary exception tracked in issue #3 and SECURITY.md. Remove
+          # it immediately when a patched Pillow release can be installed.
+          pip-audit --strict --desc --ignore PYSEC-2026-139 --ignore CVE-2026-137940
       - name: Run tests with coverage
         timeout-minutes: 10
         run: >-
