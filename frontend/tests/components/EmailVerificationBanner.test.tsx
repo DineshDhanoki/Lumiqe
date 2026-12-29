@@ -22,6 +22,27 @@ async function resend() {
 }
 
 describe('verification email resend', () => {
+    it.each([
+        [401, 'Please sign in again'],
+        [500, 'Could not check your email verification status'],
+    ])('offers a retry when the initial lookup returns %i', async (status, message) => {
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValueOnce({ ok: false, status });
+        fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ email_verified: false }) });
+        render(<EmailVerificationBanner />);
+        expect(await screen.findByRole('status')).toHaveTextContent(message);
+        expect(screen.queryByRole('button', { name: 'Resend email' })).not.toBeInTheDocument();
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByRole('button', { name: 'Resend email' })).toBeInTheDocument();
+    });
+
+    it('does not silently treat malformed verification data as verified', async () => {
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+        render(<EmailVerificationBanner />);
+        expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+
     it('claims success only after a successful response', async () => {
         fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
         await resend();

@@ -10,7 +10,37 @@ export default function EmailVerificationBanner() {
     const [sending, setSending] = useState(false);
     const [sent, setSent] = useState(false);
     const [error, setError] = useState('');
+    const [lookupError, setLookupError] = useState('');
+    const [checking, setChecking] = useState(false);
     const inFlight = useRef(false);
+    const lookupInFlight = useRef(false);
+
+    async function checkVerification() {
+        if (lookupInFlight.current) return;
+        lookupInFlight.current = true;
+        setChecking(true);
+        setLookupError('');
+        try {
+            const response = await fetch('/api/proxy/auth/me');
+            if (!response.ok) {
+                setLookupError(response.status === 401
+                    ? 'Please sign in again to check your email verification status.'
+                    : 'Could not check your email verification status. Please retry.');
+                return;
+            }
+            const data = await response.json();
+            if (typeof data?.email_verified !== 'boolean') {
+                setLookupError('Could not check your email verification status. Please retry.');
+                return;
+            }
+            setVerified(data.email_verified);
+        } catch {
+            setLookupError('Could not check your email verification status. Check your connection and retry.');
+        } finally {
+            lookupInFlight.current = false;
+            setChecking(false);
+        }
+    }
 
     useEffect(() => {
         // Don't re-show if user dismissed this session
@@ -19,12 +49,7 @@ export default function EmailVerificationBanner() {
             return;
         }
 
-        fetch('/api/proxy/auth/me')
-            .then((res) => res.ok ? res.json() : null)
-            .then((data) => {
-                if (data) setVerified(data.email_verified ?? true);
-            })
-            .catch(() => { /* silently skip — non-critical */ });
+        void checkVerification();
     }, []);
 
     function handleDismiss() {
@@ -62,18 +87,25 @@ export default function EmailVerificationBanner() {
         }
     }
 
-    if (dismissed || verified !== false) return null;
+    if (dismissed || verified === true || (verified === null && !lookupError)) return null;
 
     return (
         <div className="mx-4 mt-4 flex flex-wrap items-center gap-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3 text-sm text-amber-300">
             <span className="material-symbols-outlined text-base flex-shrink-0">mark_email_read</span>
             <span className="flex-1">
-                Please verify your email address to unlock all features.
+                {verified === false
+                    ? 'Please verify your email address to unlock all features.'
+                    : lookupError}
             </span>
 
             <span role="status" aria-live="polite" className="sr-only">
-                {sending ? 'Sending verification email…' : sent ? 'Verification email sent.' : error}
+                {checking ? 'Checking verification status…' : sending ? 'Sending verification email…' : sent ? 'Verification email sent.' : error || lookupError}
             </span>
+            {verified === null ? (
+                <button onClick={checkVerification} disabled={checking} className="font-semibold underline disabled:opacity-50">
+                    Retry
+                </button>
+            ) : <>
             {error && <span role="alert" className="text-xs text-red-300">{error}</span>}
             {sent ? (
                     <span className="flex items-center gap-1 text-primary text-xs font-medium">
@@ -90,6 +122,7 @@ export default function EmailVerificationBanner() {
                     Resend email
                 </button>
             )}
+            </>}
 
             <button
                 onClick={handleDismiss}
