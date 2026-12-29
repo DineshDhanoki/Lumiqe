@@ -35,7 +35,6 @@ export default function SignInModal({ isOpen, onClose, callbackUrl = '/analyze',
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
-    const [rememberMe, setRememberMe] = useState(false);
     const [error, setError] = useState('');
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(false);
@@ -51,7 +50,6 @@ export default function SignInModal({ isOpen, onClose, callbackUrl = '/analyze',
         setEmail('');
         setPassword('');
         setShowPassword(false);
-        setRememberMe(false);
         setError('');
         setFieldErrors({});
         setIsSignUp(false);
@@ -300,18 +298,9 @@ export default function SignInModal({ isOpen, onClose, callbackUrl = '/analyze',
                                     )}
                                 </div>
 
-                                {/* Remember me + Forgot password (sign-in only) */}
+                                {/* Password recovery (sign-in only) */}
                                 {!isSignUp && (
-                                    <div className="flex items-center justify-between font-label text-[10px] uppercase tracking-widest">
-                                        <label className="flex items-center gap-2 cursor-pointer group">
-                                            <input
-                                                type="checkbox"
-                                                checked={rememberMe}
-                                                onChange={(e) => setRememberMe(e.target.checked)}
-                                                className="w-3 h-3 bg-transparent border-outline-variant/50 rounded-sm text-primary focus:ring-offset-0 focus:ring-0"
-                                            />
-                                            <span className="text-on-surface-variant/60 group-hover:text-on-surface-variant transition-colors">Remember me</span>
-                                        </label>
+                                    <div className="flex justify-end font-label text-[10px] uppercase tracking-widest">
                                         <Link
                                             href="/forgot-password"
                                             onClick={handleClose}

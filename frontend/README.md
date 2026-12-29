@@ -14,4 +14,6 @@ NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
 
 Then run `npm ci` and `npm run dev`. Open <http://localhost:3000>. Account, AI, shopping, and payment flows may require their backend services and optional credentials. See the root README for the missing model checkpoint setup blocker.
 
+Credential sign-in uses one NextAuth JWT session policy for everyone. There is no separate “Remember me” lifetime; users can sign out, and sessions otherwise expire according to the server's session configuration. Do not describe the checkbox as a persistence or security option unless a distinct policy is implemented and tested.
+
 Run `npm run lint`, `npm run typecheck`, and `npm test -- --run` before opening a pull request. See [CONTRIBUTING.md](../CONTRIBUTING.md) for the review process.
