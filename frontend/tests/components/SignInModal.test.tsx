@@ -31,6 +31,7 @@ describe('SignInModal Component', () => {
     it('shows "Forgot password?" link in login mode', () => {
         render(<SignInModal {...defaultProps} />);
         expect(screen.getByText('Forgot password?')).toBeInTheDocument();
+        expect(screen.queryByLabelText(/remember me/i)).not.toBeInTheDocument();
     });
 
     it('hides forgot password link in sign-up mode', async () => {
